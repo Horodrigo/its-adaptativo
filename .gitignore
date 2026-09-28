@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Generated or potentially sensitive data
+/data/*
+!/data/course_materials/
+/data/course_materials/*
+!/data/course_materials/**
+!/data/dkt_skill_map.json
