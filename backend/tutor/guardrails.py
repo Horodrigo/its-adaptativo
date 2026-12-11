@@ -4,7 +4,7 @@ Implementa os cinco verificadores descritos na arquitetura:
   (i)   fidelidade ao contexto recuperado (similaridade resposta x trechos RAG);
   (ii)  detector de baixa confianca de retrieval (distancia minima acima do limiar);
   (iii) filtro de solucao direta de segunda camada (independente do pos-processamento);
-  (iv)  validador linguistico de portugues tecnico;
+  (iv)  validador linguistico do idioma configurado (portugues ou ingles);
   (v)   roteador IITL (Instructor-in-the-Loop): >= 2 alertas => revisao docente.
 """
 
@@ -14,6 +14,8 @@ import math
 import re
 from dataclasses import dataclass, field
 from typing import Callable, Sequence
+
+from backend.tutor.relevance import coverage_gaps
 
 # Limiar de distancia cosseno (ChromaDB, hnsw:space=cosine): acima disso o
 # trecho recuperado e considerado pouco relacionado a pergunta.
@@ -35,7 +37,6 @@ _EN_MARKERS = {
     "would", "should", "here", "there", "what", "when", "code",
 }
 
-_CODE_FENCE_RE = re.compile(r"```[\s\S]*?```")
 _DIRECT_CODE_PATTERNS = [
     re.compile(r"(?im)^\s*def\s+\w+\s*\("),
     re.compile(r"(?im)^\s*class\s+\w+\s*[:\(]"),
@@ -136,13 +137,13 @@ def check_fidelity(
 
 def check_direct_solution(response_text: str) -> bool:
     """(iii) True (alerta) se a resposta contem codigo completo/solucao explicita."""
-    if _CODE_FENCE_RE.search(response_text):
+    if '```' in response_text or re.search(r"(?im)^\s*(?:return\s+|(?:for|while)\b[^\n:]+:\s*\S)", response_text):
         return True
     return any(p.search(response_text) for p in _DIRECT_CODE_PATTERNS)
 
 
-def check_language(response_text: str) -> tuple[bool, dict]:
-    """(iv) True (alerta) se a resposta nao parece portugues tecnico.
+def check_language(response_text: str, language: str = "pt") -> tuple[bool, dict]:
+    """(iv) True (alerta) se a resposta diverge do idioma configurado.
 
     Heuristica leve: compara marcadores lexicais de portugues e ingles.
     """
@@ -151,7 +152,10 @@ def check_language(response_text: str) -> tuple[bool, dict]:
         return False, {"pt_hits": None, "en_hits": None}
     pt_hits = sum(1 for t in tokens if t in _PT_MARKERS)
     en_hits = sum(1 for t in tokens if t in _EN_MARKERS)
-    alert = pt_hits == 0 or en_hits > pt_hits * 2
+    if language == "en":
+        alert = en_hits == 0 or pt_hits > en_hits * 2
+    else:
+        alert = pt_hits == 0 or en_hits > pt_hits * 2
     return alert, {"pt_hits": pt_hits, "en_hits": en_hits}
 
 
@@ -165,6 +169,8 @@ def run_guardrails(
     context_documents: Sequence[str],
     context_distances: Sequence[float],
     embed_fn: Callable[[list[str]], list[list[float]]] | None = None,
+    language: str = "pt",
+    question: str = "",
 ) -> GuardrailReport:
     """Executa os verificadores (i)-(iv) e aplica o roteador IITL (v)."""
     report = GuardrailReport()
@@ -180,6 +186,10 @@ def run_guardrails(
         context_distances
     )
     report.details["best_distance"] = best_distance
+    gaps = coverage_gaps(question, list(context_documents)) if question else []
+    if gaps:
+        report.low_retrieval_confidence = True
+        report.details["missing_terms"] = gaps
     if report.low_retrieval_confidence:
         report.alerts.append("retrieval_baixa_confianca")
 
@@ -187,7 +197,7 @@ def run_guardrails(
     if report.direct_solution_alert:
         report.alerts.append("solucao_direta")
 
-    report.language_alert, lang_details = check_language(response_text)
+    report.language_alert, lang_details = check_language(response_text, language)
     report.details["language"] = lang_details
     if report.language_alert:
         report.alerts.append("idioma_inconsistente")
@@ -195,3 +205,41 @@ def run_guardrails(
     # (v) Roteador IITL: dois ou mais alertas => revisao docente assincrona.
     report.needs_instructor_review = len(report.alerts) >= 2
     return report
+
+
+# Triagem de afirmações a conferir. Um sinal indica risco e não prova um erro.
+def concept_review(module: str | None, answer: str, language: str) -> tuple[str, str] | None:
+    text = " ".join(answer.casefold().split())
+    if module == "vetores_strings" and re.search(r"\blen\b", text) and re.search(
+        r"\binefficient\b|\bslow\b|linear time|o\(n\)|ineficiente|\blent[oa]\b|tempo linear", text
+    ):
+        return "revisar_custo_len", (
+            "Check the list length at the point of access. How does the requested index compare with that length?"
+            if language == "en" else
+            "Confira o tamanho da lista no momento do acesso. Como o índice desejado se compara com esse tamanho?"
+        )
+    if module == "while" and re.search(
+        r"(?:will|must|always|would this cause|guarantees?).{0,50}(?:one (?:time|iteration) too many|one (?:extra|more)|an extra iteration)"
+        r"|(?:sempre|vai|irá|garante).{0,45}uma (?:vez|iteração) a mais"
+        r"|(?:if not|caso contrário).{0,32}(?:always be true|sempre verdadeir[ao])", text
+    ):
+        return "revisar_parada_while", (
+            "Trace the counter immediately before each test. When does the condition first become false?"
+            if language == "en" else
+            "Acompanhe o contador antes de cada teste. Quando a condição se torna falsa pela primeira vez?"
+        )
+    if module == "for":
+        # Se o valor repetido tem sucessores distintos, perguntar pelo próximo sem dizer
+        # a posição ou ocorrência permite mais de uma resposta.
+        for values in re.findall(r"\[(-?\d+(?:\s*,\s*-?\d+)+)\]", text):
+            items = [int(x) for x in values.split(",")]
+            for q in re.finditer(r"(?:next (?:value|element|number) after|(?:valor|elemento) (?:após|depois de))\s*\x60?(-?\d+)\b", text):
+                target = int(q[1])
+                nxt = {items[i+1] if i+1 < len(items) else None for i,x in enumerate(items) if x == target}
+                if len(nxt) > 1:
+                    return "revisar_ocorrencia_for", (
+                        "Trace the positions in order. Which element follows the first occurrence of the repeated value?"
+                        if language == "en" else
+                        "Percorra as posições em ordem. Qual elemento vem depois da primeira ocorrência do valor repetido?"
+                    )
+    return None

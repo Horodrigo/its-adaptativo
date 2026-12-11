@@ -4,6 +4,8 @@ from sqlalchemy.orm import Session
 from backend.api.schemas import (
     ChatRequest,
     ChatResponse,
+    SubmissionRequest,
+    SubmissionResponse,
     CourseOverviewResponse,
     CredentialResponse,
     IndexResponse,
@@ -18,7 +20,8 @@ from backend.api.schemas import (
     SkillStateResponse,
 )
 from backend.db.session import get_db
-from backend.kt.tracker import KnowledgeTracker
+from backend.db.models import FirstSubmission
+from backend.kt.codebench import MODULES, LABELS
 from backend.tutor.pipeline import TutorPipelineService
 from backend.tutor.rag import RAGService
 
@@ -31,7 +34,7 @@ teacher_router = APIRouter(prefix="/teacher", tags=["teacher"])
 # Instancia unica do servico RAG para reuso entre requisicoes.
 rag_service = RAGService()
 pipeline_service = TutorPipelineService(rag_service=rag_service)
-tracker = KnowledgeTracker()
+tracker = pipeline_service.tracker
 
 
 @router.post("/index", response_model=IndexResponse)
@@ -66,17 +69,25 @@ def tutor_chat(payload: ChatRequest, db: Session = Depends(get_db)) -> ChatRespo
         course_id=payload.course_id,
         skill_id=payload.skill_id,
         db=db,
+        adaptive=payload.adaptive,
     )
-    # Fecha o ciclo adaptativo: persiste interação no tracker se skill_id e correct forem fornecidos
-    if payload.skill_id is not None and payload.correct is not None:
-        tracker.record(
-            db=db,
-            student_id=payload.student_id,
-            skill_id=payload.skill_id,
-            course_id=payload.course_id,
-            correct=payload.correct,
-        )
     return ChatResponse(**result)
+
+
+@student_router.get("/modules")
+def practice_modules() -> dict[str, str]:
+    return dict(zip(MODULES, LABELS))
+
+
+@student_router.post("/submissions", response_model=SubmissionResponse)
+def submit_exercise(payload: SubmissionRequest, db: Session = Depends(get_db)) -> SubmissionResponse:
+    """O primeiro envio recebido prevalece mesmo quando uma retransmissão traz outra nota."""
+    row, recorded = tracker.submit(
+        db=db, student_id=payload.student_id, course_id=payload.course_id,
+        exercise_id=payload.exercise_id, skill_id=payload.skill_id, correct=payload.grade == 100,
+    )
+    return SubmissionResponse(recorded=recorded, exercise_id=row.exercise_id,
+                              module=row.module, correct=row.correct)
 
 
 @student_router.get("/{student_id}/knowledge", response_model=KnowledgeStateResponse)
@@ -89,7 +100,9 @@ def get_student_knowledge(
     state = tracker.get_knowledge_state(
         db=db, student_id=student_id, course_id=course_id
     )
+    practice = tracker.practice(db=db, student_id=student_id, course_id=course_id)
     return KnowledgeStateResponse(
+        practice=practice,
         student_id=state.student_id,
         course_id=state.course_id,
         skills=[
@@ -229,7 +242,7 @@ def course_overview(course_id: str, db: Session = Depends(get_db)) -> CourseOver
         .count()
     )
 
-    # Agrega estados por habilidade a partir do tracker (DKT ou heurística)
+    # Agrega o histórico legado, sem converter previsões do juiz em domínio
     per_skill: dict[str, dict] = {}
     for sid in student_ids:
         state = tracker.get_knowledge_state(db=db, student_id=sid, course_id=course_id)
@@ -249,7 +262,10 @@ def course_overview(course_id: str, db: Session = Depends(get_db)) -> CourseOver
         )
         for skill_id, agg in sorted(per_skill.items())
     ]
+    practice = db.query(FirstSubmission).filter_by(course_id=course_id)
     return CourseOverviewResponse(
+        practice_exercises=practice.count(),
+        practice_students=practice.with_entities(FirstSubmission.student_id).distinct().count(),
         course_id=course_id,
         total_students=len(student_ids),
         total_interactions=total_interactions,

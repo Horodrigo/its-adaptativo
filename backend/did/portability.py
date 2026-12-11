@@ -59,35 +59,63 @@ def import_knowledge_model(
     student_id: str,
     document: dict,
 ) -> dict:
-    """Importa um documento exportado, persistindo snapshots por habilidade.
+    """Importa somente documentos verificados para o mesmo estudante.
 
     Retorna resumo {imported: int, updated: int, verified: bool}.
     Snapshots sao usados pelo KnowledgeTracker como estado inicial para
-    habilidades sem historico local.
+    habilidades sem historico local. A confianca atual se limita a chave local;
+    emissores externos exigem resolucao e politica de confianca ainda nao implementadas.
     """
     if document.get("type") != EXPORT_TYPE:
         raise ValueError(f"Documento nao e um {EXPORT_TYPE}.")
-    skills = document.get("skills") or []
+    skills = document.get("skills")
     if not isinstance(skills, list):
         raise ValueError("Campo 'skills' invalido.")
 
-    # Verificacao de assinatura (quando presente e a chave local for a emissora)
-    verified = False
     proof = document.get("proof")
-    if proof:
-        payload = {k: v for k, v in document.items() if k != "proof"}
-        verified = verify_json(payload, proof)
+    if not isinstance(proof, dict):
+        raise ValueError("Documento sem prova de assinatura valida.")
+    if (
+        document.get("issuer") != ISSUER_DID
+        or proof.get("verificationMethod") != f"{ISSUER_DID}#key-1"
+        or proof.get("type") != "Ed25519Signature2020"
+        or proof.get("proofPurpose") != "assertionMethod"
+    ):
+        raise ValueError("Emissor ou metodo de verificacao nao confiavel.")
+    payload = {k: v for k, v in document.items() if k != "proof"}
+    if not verify_json(payload, proof):
+        raise ValueError("Assinatura invalida ou verificacao indisponivel.")
+    if (
+        document.get("studentId") != student_id
+        or document.get("subject") != student_did(student_id)
+    ):
+        raise ValueError("Sujeito do documento nao corresponde ao estudante de destino.")
 
-    course_id = document.get("courseId") or "curso_importado"
-    source_did = document.get("issuer") or "desconhecido"
+    course_id = document.get("courseId")
+    if not isinstance(course_id, str) or not course_id.strip() or len(course_id) > 120:
+        raise ValueError("Campo 'courseId' invalido.")
+    source_did = document["issuer"]
+
+    # Valida o lote inteiro antes de qualquer alteracao na sessao.
+    seen = set()
+    for item in skills:
+        if not isinstance(item, dict):
+            raise ValueError("Habilidade invalida.")
+        skill_id, mastery = item.get("skillId"), item.get("mastery")
+        if (
+            not isinstance(skill_id, str) or not skill_id.strip() or len(skill_id) > 120
+            or skill_id in seen
+            or isinstance(mastery, bool) or not isinstance(mastery, (int, float))
+            or not 0 <= mastery <= 1
+        ):
+            raise ValueError("Habilidade duplicada ou dominio invalido.")
+        seen.add(skill_id)
 
     imported = 0
     updated = 0
     for item in skills:
         skill_id = item.get("skillId")
         mastery = item.get("mastery")
-        if not skill_id or mastery is None:
-            continue
         existing = (
             db.query(KnowledgeSnapshot)
             .filter(
@@ -100,7 +128,7 @@ def import_knowledge_model(
         if existing:
             existing.mastery = float(mastery)
             existing.source_did = source_did
-            existing.verified = verified
+            existing.verified = True
             updated += 1
         else:
             db.add(
@@ -110,9 +138,9 @@ def import_knowledge_model(
                     skill_id=skill_id,
                     mastery=float(mastery),
                     source_did=source_did,
-                    verified=verified,
+                    verified=True,
                 )
             )
             imported += 1
     db.commit()
-    return {"imported": imported, "updated": updated, "verified": verified}
+    return {"imported": imported, "updated": updated, "verified": True}

@@ -1,25 +1,16 @@
 """Testes unitários do módulo DID (did:web + Verifiable Credentials).
 
-Executa sem Docker usando SQLite em memória e stubs para torch/chromadb.
+Executa sem Docker usando SQLite em memória.
 """
 from __future__ import annotations
 
 import json
 import os
-import sys
 import unittest.mock as mock
 
-# Stubs para dependências pesadas não disponíveis fora do container
-sys.modules.setdefault("torch", mock.MagicMock())
-sys.modules.setdefault("chromadb", mock.MagicMock())
-sys.modules.setdefault("sentence_transformers", mock.MagicMock())
-
-# Aponta settings para SQLite em memória
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 os.environ.setdefault("CHROMA_PATH", "noop")
 os.environ.setdefault("COURSE_MATERIALS_PATH", "noop")
-os.environ.setdefault("DKT_WEIGHTS_PATH", "noop")
-os.environ.setdefault("DKT_SKILL_MAP_PATH", "noop")
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker

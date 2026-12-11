@@ -1,19 +1,8 @@
 """Testes do RAGService que rodam fora do Docker.
 
-Stubs para chromadb/sentence-transformers permitem testar a lógica pura
-(chunking) sem as dependências pesadas do container.
+O carregamento tardio do índice permite testar o recorte dos textos isoladamente.
 """
 from __future__ import annotations
-
-import sys
-import unittest.mock as mock
-
-# Stubs para dependências pesadas não disponíveis fora do container.
-# `chromadb.utils` precisa existir como atributo para o `from ... import`.
-_chromadb_stub = mock.MagicMock()
-sys.modules.setdefault("chromadb", _chromadb_stub)
-sys.modules.setdefault("chromadb.utils", _chromadb_stub.utils)
-sys.modules.setdefault("sentence_transformers", mock.MagicMock())
 
 from backend.tutor.rag import RAGService
 
