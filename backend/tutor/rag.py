@@ -5,12 +5,12 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import chromadb
-from chromadb.utils import embedding_functions
+from functools import cached_property
 from sqlalchemy.orm import Session
 
 from backend.config import get_settings
 from backend.db.models import IndexedMaterial
+from backend.tutor.relevance import rerank
 
 
 @dataclass
@@ -27,18 +27,22 @@ class RAGService:
 		# Diretorios usados para ler materiais e persistir o indice vetorial.
 		self.materials_path = Path(settings.course_materials_path)
 		self.chroma_path = Path(settings.chroma_path)
-		self.chroma_path.mkdir(parents=True, exist_ok=True)
-		self.materials_path.mkdir(parents=True, exist_ok=True)
 
-		# Modelo que converte texto em embeddings para busca semantica.
-		embedding_function = embedding_functions.SentenceTransformerEmbeddingFunction(
-			model_name=settings.embedding_model_name
+	@cached_property
+	def embedding_function(self):
+		from chromadb.utils import embedding_functions
+		return embedding_functions.SentenceTransformerEmbeddingFunction(
+			model_name=self.settings.embedding_model_name
 		)
+
+	@cached_property
+	def collection(self):
+		import chromadb
+		self.chroma_path.mkdir(parents=True, exist_ok=True)
 		self.client = chromadb.PersistentClient(path=str(self.chroma_path))
-		self.embedding_function = embedding_function
-		self.collection = self.client.get_or_create_collection(
-			name=settings.chroma_collection_name,
-			embedding_function=embedding_function,
+		return self.client.get_or_create_collection(
+			name=self.settings.chroma_collection_name,
+			embedding_function=self.embedding_function,
 			metadata={"hnsw:space": "cosine"},
 		)
 
@@ -47,6 +51,7 @@ class RAGService:
 		return self.embedding_function(texts)
 
 	def list_material_files(self) -> list[Path]:
+		self.materials_path.mkdir(parents=True, exist_ok=True)
 		# Suporta apenas formatos textuais simples neste MVP.
 		return sorted(
 			[path for path in self.materials_path.rglob("*") if path.is_file() and path.suffix.lower() in {".txt", ".md"}]
@@ -120,16 +125,20 @@ class RAGService:
 		}
 
 	def search(self, query: str, limit: int = 3) -> list[RetrievalResult]:
-		# Busca os chunks mais proximos semanticamente da pergunta.
-		results = self.collection.query(query_texts=[query], n_results=limit)
+		# Mantém a mesma lista de candidatos para as consultas usuais de 1 a 10 trechos.
+		count = self.collection.count()
+		if not count or limit <= 0:
+			return []
+		results = self.collection.query(query_texts=[query], n_results=min(count, max(limit, 64)))
 		documents = results.get("documents", [[]])[0]
 		metadatas = results.get("metadatas", [[]])[0]
 		distances = results.get("distances", [[]])[0]
 
-		return [
+		candidates = [
 			RetrievalResult(document=document, metadata=metadata, distance=distance)
 			for document, metadata, distance in zip(documents, metadatas, distances)
 		]
+		return rerank(query, candidates)[:limit]
 
 	def _delete_existing_chunks(self, source_key: str) -> None:
 		# Remove chunks antigos antes de inserir nova versao do arquivo.

@@ -1,11 +1,16 @@
 # Testes do ITS Adaptativo
 
-Este documento descreve todos os testes automatizados do protótipo, organizados por módulo. A suíte foi desenhada para rodar **fora do Docker**: dependências pesadas (`torch`, `chromadb`, `sentence-transformers`) são substituídas por *stubs* (`unittest.mock.MagicMock`) e o banco usa SQLite em memória no lugar do PostgreSQL.
+A suíte atual usa o PyTorch real, os três pesos do CodeBench e SQLite descartável. O teste de interface usa o Streamlit AppTest e encaminha os pedidos para o FastAPI em memória. A suíte unitária controla o contexto e a geração. Os resultados agregados da avaliação com Ollama estão no [suplemento da pesquisa](https://doi.org/10.5281/zenodo.25075568).
+
+## Integração do CodeBench
+
+Os testes de `tests/test_codebench.py` cobrem o mapa dos oito módulos, integridade dos pesos, perfis sintéticos, limiares de ajuda, mudança de módulo, temas sem cobertura, registros separados do chat, erros de Python, notas parciais, concorrência, isolamento por estudante e curso, credenciais, interface e encaminhamentos para revisão. Verifique também `README.md` para a política do protótipo. As seções dos experimentos de 2026 com ASSISTments são históricas.
 
 ## Como executar
 
+Na raiz do repositório, com as dependências instaladas, execute a suíte completa.
+
 ```powershell
-cd its-adaptativo
 python -m pytest tests/ -q
 ```
 
@@ -18,7 +23,7 @@ python -m pytest tests/test_guardrails.py -q  # Guardrails do pipeline tutoral
 python -m pytest tests/test_rag.py -q         # Chunking do RAG
 ```
 
-O `test_did.py` também possui um *runner* próprio (`python tests/test_did.py`) que executa sem pytest.
+Para executar apenas os testes de identidade e credenciais sem pytest, use `python -m tests.test_did` na raiz do repositório.
 
 ---
 
@@ -36,7 +41,7 @@ Cobre a camada DID (`backend/did/`): geração de DIDs `did:web`, montagem de Ve
 | `test_issue_if_eligible_below_threshold` | **Não** emite VC quando a maestria está abaixo do limiar de 0.8. |
 | `test_issue_if_eligible_above_threshold` | Emite VC acima do limiar, persiste no banco e o `credential_json` é JSON válido com estrutura W3C. |
 | `test_issue_if_eligible_idempotent` | Chamadas repetidas para o mesmo aluno/skill/curso **não** reemitem o VC (idempotência) — apenas 1 registro no banco. |
-| `test_schemas_chat_request_optional_fields` | O schema `ChatRequest` aceita `skill_id` e `correct` como opcionais (default `None`). |
+| `test_schemas_chat_request_optional_fields` | O chat aceita `skill_id` opcional, ativa a adaptação por padrão, aceita `adaptive=false` e rejeita o campo `correct`. |
 | `test_schemas_credential_response` | O schema `CredentialResponse` valida e expõe os campos da credencial emitida. |
 | `test_schemas_issue_credential_request` | O schema `IssueCredentialRequest` valida os campos obrigatórios. |
 

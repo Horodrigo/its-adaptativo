@@ -103,6 +103,18 @@ def test_language_short_text_no_alert():
     assert alert is False
 
 
+def test_language_english_configuration():
+    english = "What would you expect the code to do with each item in your list?"
+    portuguese = "O que você espera que o código faça com cada item da sua lista?"
+    assert check_language(english, language="en")[0] is False
+    assert check_language(portuguese, language="en")[0] is True
+    report = run_guardrails(
+        response_text=english, context_documents=[english],
+        context_distances=[0.1], language="en",
+    )
+    assert report.language_alert is False
+
+
 # --- (v) roteador IITL ------------------------------------------------------
 
 def test_iitl_routes_with_two_alerts():

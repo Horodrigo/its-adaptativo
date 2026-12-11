@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from pathlib import Path
+from sqlalchemy.exc import IntegrityError
 
 from sqlalchemy.orm import Session
 
 from backend.config import get_settings
-from backend.db.models import KnowledgeSnapshot, StudentInteraction
+from backend.db.models import FirstSubmission, KnowledgeSnapshot, StudentInteraction
 from backend.kt.model import DKTInference
+from backend.kt.codebench import CodeBenchEnsemble, Guidance, guidance, module_for
 
 
 @dataclass
@@ -37,18 +38,54 @@ _WINDOW = 5             # Janela de interações recentes para o cálculo heurí
 
 
 class KnowledgeTracker:
-    """Registra interações e estima domínio por habilidade.
-
-    Usa DKTInference quando os pesos treinados estão disponíveis;
-    caso contrário, cai automaticamente na heurística bayesiana simples.
-    """
+    """Mantém a prática de Python separada do histórico de credenciais."""
 
     def __init__(self) -> None:
-        _settings = get_settings()
-        self._dkt = DKTInference(
-            weights_path=Path(_settings.dkt_weights_path),
-            skill_map_path=Path(_settings.dkt_skill_map_path),
-        )
+        self.settings = get_settings()
+        self._dkt = CodeBenchEnsemble(self.settings.codebench_dir, loader=DKTInference)
+
+    @staticmethod
+    def submit(*, db: Session, student_id: str, course_id: str, exercise_id: str,
+               skill_id: str, correct: bool) -> tuple[FirstSubmission, bool]:
+        module = module_for(skill_id)
+        if not module or not exercise_id.strip() or type(correct) is not bool:
+            raise ValueError("Exercício, módulo ou resultado inválido")
+        identity = dict(student_id=student_id, course_id=course_id, exercise_id=exercise_id.strip())
+        row = FirstSubmission(**identity, module=module, correct=correct)
+        db.add(row)
+        try:
+            db.commit()
+        except IntegrityError:
+            # A restrição do banco também protege dois envios simultâneos.
+            db.rollback()
+            first = db.query(FirstSubmission).filter_by(**identity).one_or_none()
+            if first is None:
+                raise
+            return first, False
+        db.refresh(row)
+        return row, True
+
+    @staticmethod
+    def history(*, db: Session, student_id: str, course_id: str) -> list[tuple[str, bool]]:
+        rows = (db.query(FirstSubmission).filter_by(student_id=student_id, course_id=course_id)
+                .order_by(FirstSubmission.created_at, FirstSubmission.id).all())
+        return [(r.module, r.correct) for r in rows]
+
+    def practice(self, *, db: Session, student_id: str, course_id: str) -> list[dict]:
+        history = self.history(db=db, student_id=student_id, course_id=course_id)
+        rows = []
+        for module in dict.fromkeys(k for k, _ in history):
+            outcomes = [y for k, y in history if k == module]
+            policy = guidance(self._dkt, history, module, self.settings.codebench_adaptation)
+            rows.append(dict(module=module, exercises=len(outcomes), correct=sum(outcomes),
+                             guidance=vars(policy)))
+        return rows
+
+    def hint(self, *, db: Session, student_id: str, course_id: str, skill_id: str | None,
+             enabled: bool = True) -> Guidance:
+        active = enabled and self.settings.codebench_adaptation
+        history = self.history(db=db, student_id=student_id, course_id=course_id) if active else []
+        return guidance(self._dkt, history, skill_id, active)
 
     def record(
         self,
@@ -97,7 +134,7 @@ class KnowledgeTracker:
                 StudentInteraction.student_id == student_id,
                 StudentInteraction.course_id == course_id,
             )
-            .order_by(StudentInteraction.created_at)
+            .order_by(StudentInteraction.created_at, StudentInteraction.id)
             .all()
         )
 
@@ -106,19 +143,10 @@ class KnowledgeTracker:
         for row in rows:
             history_by_skill.setdefault(row.skill_id, []).append(row.correct)
 
-        # Tenta usar DKT (sequência completa ordenada por tempo)
-        dkt_preds: dict[str, float] = {}
-        if self._dkt.available and rows:
-            seq = [(r.skill_id, r.correct) for r in rows]
-            dkt_preds = self._dkt.predict(seq)
-
+        # A estimativa descritiva legada continua isolada das probabilidades do juiz.
         skill_states: dict[str, SkillState] = {}
         for skill_id, history in history_by_skill.items():
-            mastery = (
-                dkt_preds[skill_id]
-                if skill_id in dkt_preds
-                else self._estimate_mastery(history)
-            )
+            mastery = self._estimate_mastery(history)
             skill_states[skill_id] = SkillState(
                 skill_id=skill_id,
                 mastery=mastery,
@@ -133,6 +161,7 @@ class KnowledgeTracker:
             .filter(
                 KnowledgeSnapshot.student_id == student_id,
                 KnowledgeSnapshot.course_id == course_id,
+                KnowledgeSnapshot.verified.is_(True),
             )
             .all()
         )
@@ -161,7 +190,7 @@ class KnowledgeTracker:
                 StudentInteraction.student_id == student_id,
                 StudentInteraction.course_id == course_id,
             )
-            .order_by(StudentInteraction.created_at)
+            .order_by(StudentInteraction.created_at, StudentInteraction.id)
             .all()
         )
         if not rows:
@@ -169,14 +198,6 @@ class KnowledgeTracker:
                 db=db, student_id=student_id, skill_id=skill_id, course_id=course_id
             )
 
-        # Usa DKT com sequência completa e extrai a habilidade desejada
-        if self._dkt.available:
-            seq = [(r.skill_id, r.correct) for r in rows]
-            preds = self._dkt.predict(seq)
-            if skill_id in preds:
-                return preds[skill_id]
-
-        # Fallback: heurística só com interações dessa habilidade
         skill_history = [r.correct for r in rows if r.skill_id == skill_id]
         if not skill_history:
             return self._snapshot_mastery(
@@ -195,6 +216,7 @@ class KnowledgeTracker:
                 KnowledgeSnapshot.student_id == student_id,
                 KnowledgeSnapshot.course_id == course_id,
                 KnowledgeSnapshot.skill_id == skill_id,
+                KnowledgeSnapshot.verified.is_(True),
             )
             .first()
         )

@@ -1,4 +1,6 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, model_validator
+
+from backend.kt.codebench import module_for
 
 
 class SearchRequest(BaseModel):
@@ -20,13 +22,52 @@ class IndexResponse(BaseModel):
     total_chunks: int
 
 
-class ChatRequest(BaseModel):
+class CourseRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     student_id: str = Field(min_length=1, max_length=120)
-    question: str = Field(min_length=3, max_length=2000)
     course_id: str = Field(min_length=1, max_length=120)
-    # Campos opcionais para registrar interação no tracker após a resposta
+
+
+class ChatRequest(CourseRequest):
+    question: str = Field(min_length=3, max_length=2000)
     skill_id: str | None = Field(default=None, max_length=120)
-    correct: bool | None = Field(default=None)
+    adaptive: StrictBool = True
+
+
+class SubmissionRequest(CourseRequest):
+    exercise_id: str = Field(min_length=1, max_length=120)
+    skill_id: str = Field(min_length=1, max_length=120)
+    grade: float | None = Field(default=None, strict=True, ge=0, le=100, allow_inf_nan=False)
+    python_error: StrictBool = False
+
+    @model_validator(mode="after")
+    def validate_result(self):
+        if (self.grade is not None) == self.python_error:
+            raise ValueError("Provide a grade from 0 to 100 or a Python error, exclusively.")
+        if module_for(self.skill_id) is None:
+            raise ValueError("Unsupported Python module.")
+        return self
+
+
+class SubmissionResponse(BaseModel):
+    recorded: bool
+    exercise_id: str
+    module: str
+    correct: bool
+
+
+class HintPolicy(BaseModel):
+    module: str | None
+    level: str
+    reason: str
+    probability: float | None
+
+
+class ModulePractice(BaseModel):
+    module: str
+    exercises: int
+    correct: int
+    guidance: HintPolicy
 
 
 class ChatContextItem(BaseModel):
@@ -43,6 +84,8 @@ class ChatResponse(BaseModel):
     context_used: list[ChatContextItem]
     guardrails: dict | None = None
     timestamp: str
+    guidance: HintPolicy
+    generation: str
 
 
 class SkillStateResponse(BaseModel):
@@ -56,6 +99,7 @@ class KnowledgeStateResponse(BaseModel):
     student_id: str
     course_id: str
     skills: list[SkillStateResponse]
+    practice: list[ModulePractice]
 
 
 class CredentialResponse(BaseModel):
@@ -99,6 +143,8 @@ class CourseOverviewResponse(BaseModel):
     total_students: int
     total_interactions: int
     skills: list[SkillOverviewItem]
+    practice_exercises: int
+    practice_students: int
 
 
 class ReviewQueueItem(BaseModel):

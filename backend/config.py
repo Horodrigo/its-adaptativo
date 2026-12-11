@@ -1,5 +1,6 @@
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -21,13 +22,14 @@ class Settings(BaseSettings):
     embedding_model_name: str = "sentence-transformers/all-MiniLM-L6-v2"
     # Parametros do LLM local via Ollama.
     ollama_base_url: str = "http://localhost:11434"
-    ollama_model: str = "llama3.1:8b"
+    ollama_model: str = "llama3.2-vision:latest"
+    tutor_language: Literal["pt", "en"] = "en"
     ollama_timeout_seconds: int = 60
     rag_top_k: int = 3
-    # Deep Knowledge Tracing — caminhos dos artefatos treinados.
-    # Gerados por kt/train.py; se ausentes, o tracker usa a heuristica de fallback.
-    dkt_weights_path: str = str(DATA_DIR / "dkt_weights.pt")
-    dkt_skill_map_path: str = str(DATA_DIR / "dkt_skill_map.json")
+    codebench_dir: Path = DATA_DIR / "codebench"
+    codebench_adaptation: bool = True
+    # Semente opcional para comparações reproduzíveis, sem mudar o padrão normal.
+    tutor_seed: int | None = None
     # DID — domínio usado no método did:web.
     # Em desenvolvimento usa localhost%3A8000 (% codificado); troca pelo domínio real em produção.
     did_web_domain: str = "localhost%3A8000"

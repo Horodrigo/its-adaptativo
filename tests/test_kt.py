@@ -1,23 +1,13 @@
 """Testes do módulo de Knowledge Tracing (tracker, heurística, portabilidade).
 
-Executa sem Docker usando SQLite em memória e stubs para torch/chromadb.
+Executa sem Docker usando SQLite em memória.
 """
 from __future__ import annotations
 
 import os
-import sys
 import unittest.mock as mock
 
-# Stubs para dependências pesadas não disponíveis fora do container
-sys.modules.setdefault("torch", mock.MagicMock())
-_chromadb_stub = mock.MagicMock()
-sys.modules.setdefault("chromadb", _chromadb_stub)
-sys.modules.setdefault("chromadb.utils", _chromadb_stub.utils)
-sys.modules.setdefault("sentence_transformers", mock.MagicMock())
-
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
-os.environ.setdefault("DKT_WEIGHTS_PATH", "noop")
-os.environ.setdefault("DKT_SKILL_MAP_PATH", "noop")
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -157,9 +147,12 @@ def test_historico_local_prevalece_sobre_snapshot():
 
 # --- Exportação/importação do modelo de conhecimento -------------------------
 
-def test_export_import_roundtrip():
+@mock.patch("backend.did.keys._load_or_create_key")
+def test_export_import_roundtrip(key_loader):
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from backend.did.portability import export_knowledge_model, import_knowledge_model
 
+    key_loader.return_value = Ed25519PrivateKey.generate()
     db = make_db()
     doc = export_knowledge_model(
         student_id="kt_export",
@@ -172,39 +165,38 @@ def test_export_import_roundtrip():
     assert doc["type"] == "KnowledgeModelExport"
     assert len(doc["skills"]) == 2
 
-    result = import_knowledge_model(db=db, student_id="kt_import", document=doc)
+    result = import_knowledge_model(db=db, student_id="kt_export", document=doc)
     assert result["imported"] == 2
     assert result["updated"] == 0
 
     # Reimportação atualiza em vez de duplicar
-    result2 = import_knowledge_model(db=db, student_id="kt_import", document=doc)
+    result2 = import_knowledge_model(db=db, student_id="kt_export", document=doc)
     assert result2["imported"] == 0
     assert result2["updated"] == 2
     db.close()
 
 
 def test_import_rejeita_documento_invalido():
-    import pytest
+    from unittest import TestCase
 
     from backend.did.portability import import_knowledge_model
 
     db = make_db()
-    with pytest.raises(ValueError):
+    with TestCase().assertRaises(ValueError):
         import_knowledge_model(
             db=db, student_id="x", document={"type": "OutraCoisa"}
         )
     db.close()
 
 
-def test_import_detecta_adulteracao():
-    """Documento assinado e depois adulterado deve resultar em verified=False."""
-    import pytest
-
-    from backend.did.keys import signing_available
+@mock.patch("backend.did.keys._load_or_create_key")
+def test_import_detecta_adulteracao(key_loader):
+    """Documento adulterado nao pode substituir um snapshot verificado."""
+    from unittest import TestCase
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
     from backend.did.portability import export_knowledge_model, import_knowledge_model
 
-    if not signing_available():
-        pytest.skip("Pacote 'cryptography' indisponível — assinatura não testável")
+    key_loader.return_value = Ed25519PrivateKey.generate()
 
     db = make_db()
     doc = export_knowledge_model(
@@ -215,23 +207,20 @@ def test_import_detecta_adulteracao():
     assert "proof" in doc, "Documento deveria ter sido assinado"
 
     # Documento nao alterado: assinatura confere
-    result_ok = import_knowledge_model(db=db, student_id="kt_tamper_ok", document=doc)
+    result_ok = import_knowledge_model(db=db, student_id="kt_tamper", document=doc)
     assert result_ok["verified"] is True
 
     # Adulteração pos-assinatura: eleva a maestria de 0.85 para 0.99
     doc["skills"][0]["mastery"] = 0.99
-    result_tampered = import_knowledge_model(
-        db=db, student_id="kt_tamper_bad", document=doc
-    )
-    assert result_tampered["verified"] is False, (
-        "Adulteração não detectada: verified deveria ser False"
-    )
-    # O snapshot ainda é importado, mas marcado como não verificado
+    with TestCase().assertRaises(ValueError):
+        import_knowledge_model(db=db, student_id="kt_tamper", document=doc)
+    # A importacao invalida nao altera o estado verificado anterior.
     snap = (
         db.query(KnowledgeSnapshot)
-        .filter(KnowledgeSnapshot.student_id == "kt_tamper_bad")
+        .filter(KnowledgeSnapshot.student_id == "kt_tamper")
         .first()
     )
     assert snap is not None
-    assert snap.verified is False
+    assert snap.verified is True
+    assert snap.mastery == 0.85
     db.close()

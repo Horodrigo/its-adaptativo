@@ -1,0 +1,10 @@
+{
+  "introducao": 0,
+  "sequencial": 1,
+  "condicionais": 2,
+  "encadeadas": 3,
+  "while": 4,
+  "vetores_strings": 5,
+  "for": 6,
+  "matrizes": 7
+}

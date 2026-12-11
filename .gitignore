@@ -18,3 +18,11 @@ venv/
 /data/course_materials/*
 !/data/course_materials/**
 !/data/dkt_skill_map.json
+
+# Inference bundle used by the CodeBench tutor
+!/data/codebench/
+/data/codebench/*
+!/data/codebench/mapa.json
+!/data/codebench/dkt_42.pt
+!/data/codebench/dkt_43.pt
+!/data/codebench/dkt_44.pt
