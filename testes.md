@@ -1,6 +1,10 @@
 # Testes do ITS Adaptativo
 
-Este documento descreve todos os testes automatizados do protótipo, organizados por módulo. A suíte foi desenhada para rodar **fora do Docker**: dependências pesadas (`torch`, `chromadb`, `sentence-transformers`) são substituídas por *stubs* (`unittest.mock.MagicMock`) e o banco usa SQLite em memória no lugar do PostgreSQL.
+A suíte atual usa o PyTorch real, os três pesos do CodeBench e SQLite descartável. O teste de interface usa o Streamlit AppTest e encaminha os pedidos para o FastAPI em memória. A suíte unitária controla o contexto e a geração. Os resultados agregados da avaliação com Ollama estão no [suplemento da pesquisa](https://doi.org/10.5281/zenodo.25075568).
+
+## Integração do CodeBench
+
+Os testes de `tests/test_codebench.py` cobrem o mapa dos oito módulos, integridade dos pesos, perfis sintéticos, limiares de ajuda, mudança de módulo, temas sem cobertura, registros separados do chat, erros de Python, notas parciais, concorrência, isolamento por estudante e curso, credenciais, interface e encaminhamentos para revisão. Verifique também `README.md` para a política do protótipo. As seções dos experimentos de 2026 com ASSISTments são históricas.
 
 ## Como executar
 
