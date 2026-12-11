@@ -6,15 +6,17 @@ from __future__ import annotations
 
 import json
 import os
-import unittest.mock as mock
+from unittest import TestCase
 
 os.environ.setdefault("DATABASE_URL", "sqlite:///:memory:")
 os.environ.setdefault("CHROMA_PATH", "noop")
 os.environ.setdefault("COURSE_MATERIALS_PATH", "noop")
 
+from pydantic import ValidationError
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
+from backend.api.schemas import ChatRequest, CredentialResponse, IssueCredentialRequest
 from backend.db.base import Base
 from backend.db.models import IssuedCredential, StudentInteraction  # noqa: F401
 
@@ -128,35 +130,23 @@ def test_issue_if_eligible_idempotent():
 
 
 def test_schemas_chat_request_optional_fields():
-    
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "schemas",
-        r"e:\Projetos\Projeto Mestrado\its-adaptativo\backend\api\schemas.py",
-    )
-    schemas = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(schemas)
-    ChatRequest = schemas.ChatRequest
+    fields = dict(student_id="a", question="ola mundo", course_id="c")
+    default = ChatRequest(**fields)
+    assert default.skill_id is None
+    assert default.adaptive is True
 
-    req = ChatRequest(student_id="a", question="ola mundo", course_id="c", skill_id="sk", correct=True)
-    assert req.skill_id == "sk"
-    assert req.correct is True
+    neutral = ChatRequest(**fields, skill_id="sk", adaptive=False)
+    assert neutral.skill_id == "sk"
+    assert neutral.adaptive is False
 
-    req2 = ChatRequest(student_id="a", question="ola mundo", course_id="c")
-    assert req2.skill_id is None
-    assert req2.correct is None
+    with TestCase().assertRaises(ValidationError) as caught:
+        ChatRequest(**fields, correct=True)
+    assert [(error["loc"], error["type"]) for error in caught.exception.errors()] == [
+        (("correct",), "extra_forbidden")
+    ]
 
 
 def test_schemas_credential_response():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "schemas",
-        r"e:\Projetos\Projeto Mestrado\its-adaptativo\backend\api\schemas.py",
-    )
-    schemas = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(schemas)
-    CredentialResponse = schemas.CredentialResponse
-
     cr = CredentialResponse(
         id=1, subject_did="did:web:x", student_id="a", skill_id="sk",
         course_id="c", mastery_at_issuance=0.85,
@@ -166,15 +156,6 @@ def test_schemas_credential_response():
 
 
 def test_schemas_issue_credential_request():
-    import importlib.util
-    spec = importlib.util.spec_from_file_location(
-        "schemas",
-        r"e:\Projetos\Projeto Mestrado\its-adaptativo\backend\api\schemas.py",
-    )
-    schemas = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(schemas)
-    IssueCredentialRequest = schemas.IssueCredentialRequest
-
     icr = IssueCredentialRequest(student_id="a", skill_id="sk", course_id="c")
     assert icr.course_id == "c"
 
@@ -209,4 +190,4 @@ if __name__ == "__main__":
             failed += 1
 
     print(f"\n{passed} passed, {failed} failed")
-    sys.exit(0 if failed == 0 else 1)
+    raise SystemExit(1 if failed else 0)

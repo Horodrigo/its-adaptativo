@@ -1,6 +1,6 @@
 """Comparação controlada BCE versus DKT+, com teste reservado por aluno.
 
-python -m backend.kt.experiment --output-dir ../revisoes/experimento/execucao
+python -m backend.kt.experiment --output-dir data/experimentos/execucao
 Não substitui os pesos servidos pela API nem avalia o teste reservado.
 """
 from __future__ import annotations

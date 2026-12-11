@@ -170,7 +170,7 @@ Pergunta do aluno
 
 1. Clone o repositório e entre na pasta:
    ```bash
-   git clone <url-do-repositorio>
+   git clone https://github.com/Horodrigo/its-adaptativo.git
    cd its-adaptativo
    ```
 2. Crie o arquivo de variáveis de ambiente a partir do exemplo:
@@ -213,10 +213,10 @@ docker compose up --build
 
 ### Experimento histórico ASSISTments fora do fluxo da aplicação
 
-Executar na pasta `its-adaptativo`, usando o Python local com PyTorch e scikit-learn:
+Execute os comandos a partir da raiz do repositório, com o ambiente Python que contém PyTorch e scikit-learn.
 
 ```powershell
-E:/Python313/python.exe -B -m backend.kt.experiment --output-dir ../revisoes/novo-experimento-dkt --split-seed 42 --train-seed 42 --epochs 200 --patience 20 --threads 4
+python -B -m backend.kt.experiment --output-dir data/experimentos/novo-experimento-dkt --split-seed 42 --train-seed 42 --epochs 200 --patience 20 --threads 4
 ```
 
 Use uma pasta nova para cada experimento. O comando recusa sobrescrever uma execução existente e salva os novos pesos nessa pasta, preservando os pesos usados pela API. `--prepare-only` grava/verifica apenas a partição.
@@ -228,16 +228,15 @@ As duas variantes partem dos mesmos pesos iniciais e da mesma ordem de lotes. Co
 Artefatos: `split.json` (IDs, auditoria, vocabulário e hashes), `protocol.json` (plano registrado antes dos treinos), `bce/` e `dkt_plus/` (configuração, histórico por época, checkpoint e resultado), `comparison.json` (comparação pareada). A execução usa CPU e algoritmos determinísticos; a reprodução exige também os mesmos dados, código e ambiente. O teste reservado não é avaliado. Um par de treinamentos é uma comparação exploratória de validação; não demonstra significância ou generalização no teste.
 
 ```powershell
-E:/Python313/python.exe -B -m tests.test_dkt_protocol
-E:/Python313/python.exe -B -m tests.test_dkt_evaluation
+python -B -m tests.test_dkt_protocol
+python -B -m tests.test_dkt_evaluation
 ```
 
 ### Re-treinar o DKT pelo roteiro legado (standalone)
 
 ```powershell
 # Requer: data/skill_builder_data_corrected.csv (ASSISTments 2009)
-cd "e:\Projetos\Projeto Mestrado\its-adaptativo"
-E:\Python313\python.exe -m backend.kt.train
+python -m backend.kt.train
 ```
 
 Gera ou sobrescreve `data/dkt_weights.pt` e `data/dkt_skill_map.json`. Esse roteiro legado usa a partição 80/20 reconstruída; para os novos experimentos controlados, use `backend.kt.experiment` acima.
@@ -265,8 +264,8 @@ ASSISTments 2009–2010: 4.009 estudantes, 101 habilidades. Validação reconstr
 Limiar 0,5 para acurácia, precisão e recall. O alvo AUC ≥ 0,80 não foi atingido. O treino inicial de 200 épocas/época ótima 11 é histórico e não corresponde aos pesos atuais. A semente e a partição original não constam do checkpoint; a reconstrução reproduziu as métricas armazenadas. Não é avaliação em teste independente nem validação pedagógica com estudantes de Python.
 
 ```powershell
-E:/Python313/python.exe -B -m backend.kt.train --eval-only --report-json ../revisoes/2026-09-02-itens-8-12/dkt-avaliacao.json
-E:/Python313/python.exe -B -m tests.test_dkt_evaluation
+python -B -m backend.kt.train --eval-only --report-json data/experimentos/dkt-avaliacao.json
+python -B -m tests.test_dkt_evaluation
 ```
 
 O relatório inclui hashes do dataset/checkpoint/validação, versões, protocolo e métricas. A correção de agregação da BCE não altera os pesos. O código atual inclui outros regularizadores, mas os metadados antigos não permitem recuperar todos os parâmetros efetivamente utilizados no treino.
@@ -280,7 +279,7 @@ Nova partição 70/15/15 por aluno (2.806/601/602), split_seed=42 e train_seed=4
 | bce | 16 | 0.751566 | 0.553470 |
 | dkt_plus | 28 | 0.753620 | 0.553817 |
 
-Diferença DKT+ menos BCE: +0.002053. Uma semente, sem conclusão de significância ou generalização. A AUC histórica 0,7634 pertence a outra partição e não é referência diretamente comparável. A pasta `../revisoes/2026-09-02-dkt-bce-vs-plus/` contém relatório, curvas, partição, configurações, checkpoints e históricos completos.
+Diferença DKT+ menos BCE: +0.002053. Uma semente, sem conclusão de significância ou generalização. A AUC histórica 0,7634 pertence a outra partição e não é referência diretamente comparável.
 
 ## Repetição em três sementes — 02/09/2026
 
@@ -292,13 +291,13 @@ Sementes de treinamento 42, 43 e 44; partição por aluno fixa (split_seed=42). 
 | 43 | 0.752487 | 0.753340 | +0.000854 |
 | 44 | 0.751606 | 0.754224 | +0.002618 |
 
-AUC média ± desvio-padrão amostral: BCE **0.751886 ± 0.000520**; DKT+ **0.753728 ± 0.000452**. Diferença pareada média **+0.001842**. Três sementes descrevem variação de treinamento numa única validação; não demonstram significância ou desempenho em teste. Relatório, logs e artefatos em `../revisoes/2026-09-02-dkt-tres-sementes/`.
+AUC média ± desvio-padrão amostral: BCE **0.751886 ± 0.000520**; DKT+ **0.753728 ± 0.000452**. Diferença pareada média **+0.001842**. Três sementes descrevem variação de treinamento numa única validação; não demonstram significância ou desempenho em teste.
 
 ## Busca local no DKT+ — 02/09/2026
 
 Seis novos treinos com três sementes e partição fixa: dropout 0,2 ou taxa de aprendizado 0,0003, alterados separadamente. Comparação com DKT+ de referência (dropout 0,5; lr 0,001). A combinação simultânea não foi testada.
 
-O dropout comparado é aplicado por `nn.Dropout` à saída da LSTM, antes da camada linear. Com uma única camada recorrente, o dropout interno de `nn.LSTM` é zero; o módulo de saída permanece ativo em treino e é desativado em avaliação. O código arquivado e os hashes dos ensaios confirmam essa configuração; a auditoria está em `../revisoes/2026-11-11-auditoria-dirigida/tecnica/`.
+O dropout comparado é aplicado por `nn.Dropout` à saída da LSTM, antes da camada linear. Com uma única camada recorrente, o dropout interno de `nn.LSTM` é zero; o módulo de saída permanece ativo em treino e é desativado em avaliação.
 
 | Configuração | AUC semente 42 | AUC semente 43 | AUC semente 44 | AUC média ± DP | Diferença média para referência |
 |---|---:|---:|---:|---:|---:|
@@ -306,11 +305,11 @@ O dropout comparado é aplicado por `nn.Dropout` à saída da LSTM, antes da cam
 | Dropout 0,2 | 0.753822 | 0.753162 | 0.753047 | 0.753344 ± 0.000418 | -0.000384 |
 | Taxa 0,0003 | 0.750950 | 0.748775 | 0.750271 | 0.749999 ± 0.001113 | -0.003729 |
 
-Selecionada pela AUC média: **DKT+ referência**. Resultado de seleção em validação, sujeito a otimismo; teste reservado não avaliado e pesos da API preservados. Configurações, logs, gráficos e relatório em `../revisoes/2026-09-02-dkt-hiperparametros/`.
+Selecionada pela AUC média: **DKT+ referência**. Resultado de seleção em validação, sujeito a otimismo; teste reservado não avaliado e pesos da API preservados.
 
 ## Avaliação final no teste reservado — 27/09/2026
 
-Após congelar a configuração DKT+ de referência, os checkpoints das sementes 42, 43 e 44 foram avaliados uma única vez no teste reservado, sem retreinamento ou ajuste posterior. Em 602 estudantes e 31.512 predições válidas, a AUC média foi **0.763696 ± 0.000414**. Resultados, hashes e script de reprodução estão em `../revisoes/2026-09-27-dkt-teste-reservado/`. O teste não deve ser reutilizado para ajuste; o resultado não demonstra eficácia pedagógica nem transferência para Python.
+Após congelar a configuração DKT+ de referência, os checkpoints das sementes 42, 43 e 44 foram avaliados uma única vez no teste reservado, sem retreinamento ou ajuste posterior. Em 602 estudantes e 31.512 predições válidas, a AUC média foi **0.763696 ± 0.000414**. O teste não deve ser reutilizado para ajuste; o resultado não demonstra eficácia pedagógica nem transferência para Python.
 
 ## Arquitetura verificada em 02/09/2026
 
